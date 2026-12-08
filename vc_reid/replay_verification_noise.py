@@ -24,6 +24,7 @@ from .interactive_official import (
     load_manifest,
     load_models,
 )
+from .interactive_sweep import updates_semantic_anchor
 from .retrieval_metrics import evaluate_with_details
 
 
@@ -159,18 +160,26 @@ def main() -> None:
     interactions = source["interactions"]
     query_ids = [f"official:{row['official_index']}" for row in query_rows]
     qa_features: dict[int, torch.Tensor] = {}
+    qa_valid: dict[int, torch.Tensor] = {}
     for round_index, question_type in enumerate(schedule, start=1):
         if question_type != "P":
             continue
         texts = []
+        valid = []
         for query_id in query_ids:
             record = interactions[query_id][round_index - 1]
             if int(record["round"]) != round_index:
                 raise ValueError(f"Unexpected interaction order for {query_id}")
             texts.append(f"{record['question']} {record['answer']}")
+            valid.append(
+                updates_semantic_anchor(
+                    str(record.get("question_type")), str(record.get("answer", ""))
+                )
+            )
         qa_features[round_index] = encode_text_batch(
             clip, tokenizer, texts, device, args.text_batch_size
         )
+        qa_valid[round_index] = torch.tensor(valid, dtype=torch.float32).unsqueeze(1)
 
     del clip, tokenizer, retriever
     torch.cuda.empty_cache()
@@ -207,7 +216,10 @@ def main() -> None:
         event_counts = defaultdict(int)
         for round_index, question_type in enumerate(schedule, start=1):
             if question_type == "P":
-                positive_sum = positive_sum + qa_features[round_index].to(device)
+                positive_sum = positive_sum + (
+                    qa_features[round_index].to(device)
+                    * qa_valid[round_index].to(device)
+                )
             positive = F.normalize(positive_sum, p=2, dim=1)
             similarities = torch.mm(current, gallery.T)
             similarities.masked_fill_(junk, -float("inf"))

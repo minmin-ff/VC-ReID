@@ -12,7 +12,7 @@ from tqdm import tqdm
 
 from .common import add_parent_to_path, atomic_json_dump, load_paths
 from .interactive_official import corrected_feature_path, embed_rows, load_manifest
-from .interactive_sweep import apply_update, static_anchor
+from .interactive_sweep import apply_update, static_anchor, updates_semantic_anchor
 from .retrieval_metrics import evaluate_with_details
 
 
@@ -29,7 +29,9 @@ def encode_positive_qa(
             f"{record['question']} {record['answer']}"
             for records in interactions.values()
             for record in records
-            if record.get("question_type") == "P"
+            if updates_semantic_anchor(
+                str(record.get("question_type")), str(record.get("answer", ""))
+            )
         }
     )
     encoded: Dict[str, torch.Tensor] = {}
@@ -77,7 +79,9 @@ def reconstruct_rounds(
         for expected_round, record in enumerate(records, start=1):
             if int(record["round"]) != expected_round:
                 raise ValueError(f"Non-contiguous interaction history for {query_id}")
-            if record["question_type"] == "P":
+            if updates_semantic_anchor(
+                str(record["question_type"]), str(record.get("answer", ""))
+            ):
                 text = f"{record['question']} {record['answer']}"
                 positive_sum = positive_sum + qa_features[text].to(device)
                 positive = F.normalize(positive_sum, p=2, dim=0)

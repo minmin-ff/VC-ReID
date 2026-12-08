@@ -296,7 +296,7 @@ def main() -> None:
         {
             "manifest": args.manifest,
             "sampler": "adaptive_bidirectional",
-            "adaptive_base": "b=(L-1)^(1/7), no upper cap",
+            "adaptive_base": "H=floor((L-1)/2), b=(H+1)^(1/7)",
             "resnet_checkpoint": args.resnet_checkpoint,
             "input_height": resnet.input_height,
             "input_width": resnet.input_width,

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import glob
 import os
+import re
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -33,6 +34,45 @@ UPDATE_MODES = (
     "signed_no_anchor",
     "full",
 )
+
+
+QUESTION_POLICIES = {
+    "P": (
+        "Target completion only: ask one yes/no question about a stable target "
+        "attribute that is still unresolved in the accumulated evidence. Do not "
+        "repeat or merely confirm an attribute already present in the history."
+    ),
+    "N": (
+        "Candidate disambiguation only: among stable, visible, non-sensitive, and "
+        "previously unused binary cues in the current Top-5, choose the cue with "
+        "the largest binary entropy H(p)=-p*log2(p)-(1-p)*log2(1-p), then ask one "
+        "yes/no question. The answer exposes inconsistent candidates but must not "
+        "hard-filter them."
+    ),
+}
+
+
+def questioner_context(history: str, question_type: str) -> str:
+    """Attach the manuscript policy to the evidence trace passed to the questioner."""
+    if question_type not in QUESTION_POLICIES:
+        raise ValueError(f"Unknown question type: {question_type}")
+    evidence = history.strip() or "[Accumulated target evidence] none yet"
+    return f"{evidence}\n[Required {question_type} policy] {QUESTION_POLICIES[question_type]}"
+
+
+def answer_label(answer: str) -> str | None:
+    """Extract the constrained yes/no/uncertain label from plain or JSON text."""
+    text = answer.strip().lower()
+    json_label = re.search(r'["\']answer["\']\s*:\s*["\'](yes|no|uncertain)["\']', text)
+    if json_label:
+        return json_label.group(1)
+    plain_label = re.match(r"^(yes|no|uncertain)\b", text)
+    return plain_label.group(1) if plain_label else None
+
+
+def updates_semantic_anchor(question_type: str, answer: str) -> bool:
+    """Equation (3): only valid, non-uncertain P answers enter the anchor."""
+    return question_type == "P" and answer_label(answer) in {"yes", "no"}
 
 
 def synchronize(device: torch.device) -> None:
@@ -238,7 +278,7 @@ def run_query(
             qwen,
             processor,
             top_video_paths,
-            history,
+            questioner_context(history, question_type),
             device,
         )
         timings["question_seconds"] += elapsed
@@ -266,7 +306,8 @@ def run_query(
             device,
         )
         timings["semantic_seconds"] += elapsed
-        if question_type == "P":
+        anchor_updated = updates_semantic_anchor(question_type, answer)
+        if anchor_updated:
             positive_sum = positive_sum + qa_feature
             positive = F.normalize(positive_sum, p=2, dim=0)
         top1_is_correct = top_pids[0] == query["pid"]
@@ -292,8 +333,10 @@ def run_query(
                 "question_type": question_type,
                 "question": question,
                 "answer": answer,
+                "answer_label": answer_label(answer),
                 "original_answer": original_answer,
                 "answer_corrupted": corrupted,
+                "semantic_anchor_updated": anchor_updated,
                 "top1_pid": top_pids[0],
                 "top1_is_correct": top1_is_correct,
                 "alpha": alpha,

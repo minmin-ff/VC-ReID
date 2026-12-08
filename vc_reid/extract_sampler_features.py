@@ -31,16 +31,28 @@ SAMPLERS = (
 
 
 def adaptive_base(interval_length: int, points_per_side: int = 8) -> float:
-    """Paper-faithful base; it is not capped and can grow above two."""
-    if interval_length <= 2:
-        return 1.0
-    return max(1.0, (interval_length - 1) ** (1.0 / (points_per_side - 1)))
+    """Return the paper's base for one half of a bidirectional interval."""
+    if interval_length <= 0:
+        raise ValueError("interval_length must be positive")
+    half_interval = (interval_length - 1) // 2
+    return (half_interval + 1) ** (1.0 / (points_per_side - 1))
 
 
 def exponential_offsets(length: int, base: float, count: int = 8) -> List[int]:
     if length <= 1:
         return [0] * count
     return [min(int(round(base**power)), length - 1) for power in range(count)]
+
+
+def bidirectional_offsets(length: int, base: float, count: int = 8) -> List[int]:
+    """Offsets that start at a boundary and never cross the interval midpoint."""
+    if length <= 0:
+        raise ValueError("length must be positive")
+    half_interval = (length - 1) // 2
+    return [
+        min(int(round(base**power)) - 1, half_interval)
+        for power in range(count)
+    ]
 
 
 def sample_indices(
@@ -65,13 +77,16 @@ def sample_indices(
         return sorted(int(value) for value in values), None
     if sampler == "fixed_exponential":
         base = 2.0
+        offsets = bidirectional_offsets(length, base, 8)
     elif sampler == "adaptive_legacy":
-        base = min(adaptive_base(length), 2.0)
+        legacy_base = max(1.0, (length - 1) ** (1.0 / 7.0)) if length > 2 else 1.0
+        base = min(legacy_base, 2.0)
+        offsets = exponential_offsets(length, base, 8)
     elif sampler in {"adaptive_bidirectional", "boundary_jitter"}:
         base = adaptive_base(length)
+        offsets = bidirectional_offsets(length, base, 8)
     else:
         raise ValueError(f"Unknown sampler: {sampler}")
-    offsets = exponential_offsets(length, base, 8)
     forward = [min(start + offset, end) for offset in offsets]
     reverse = [max(end - offset, start) for offset in offsets]
     values = forward + reverse
@@ -353,7 +368,7 @@ def extract_split(args: argparse.Namespace, split: str) -> None:
             "split": split,
             "seed": args.seed,
             "jitter_fraction": args.jitter_fraction,
-            "paper_faithful_adaptive_base": "b=(L-1)^(1/7), no upper cap",
+            "paper_faithful_adaptive_base": "H=floor((L-1)/2), b=(H+1)^(1/7)",
             "records": metadata,
         },
         paths.artifacts_root / "sampler_features" / args.sampler / f"{split}_meta.json",

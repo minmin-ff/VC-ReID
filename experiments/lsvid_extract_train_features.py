@@ -130,7 +130,7 @@ def main() -> None:
         "global_sampler": "32-frame uniform",
         "action_sampler": "16-frame adaptive bidirectional exponential",
         "missing_interval_fallback": "whole tracklet",
-        "adaptive_base": "b_I=(L_I-1)^(1/7), no upper cap",
+        "adaptive_base": "H_I=floor((L_I-1)/2), b_I=(H_I+1)^(1/7)",
         "feature_dimension": 4608,
         "projection_view": "global_action",
         "static_placeholder": "512 zeros; excluded from training",

@@ -53,16 +53,21 @@ def set_seed(seed: int) -> None:
 
 
 def adaptive_base(interval_length: int, points_per_side: int = 8) -> float:
-    if interval_length <= 2:
-        return 1.0
-    return max(1.0, (interval_length - 1) ** (1.0 / (points_per_side - 1)))
+    if interval_length <= 0:
+        raise ValueError("interval_length must be positive")
+    half_interval = (interval_length - 1) // 2
+    return (half_interval + 1) ** (1.0 / (points_per_side - 1))
 
 
 def bidirectional_indices(length: int) -> tuple[list[int], float]:
     if length <= 0:
         raise ValueError("Tracklet must contain at least one frame")
     base = adaptive_base(length)
-    offsets = [min(int(round(base**power)), length - 1) for power in range(8)]
+    half_interval = (length - 1) // 2
+    offsets = [
+        min(int(round(base**power)) - 1, half_interval)
+        for power in range(8)
+    ]
     forward = [min(offset, length - 1) for offset in offsets]
     reverse = [max(length - 1 - offset, 0) for offset in offsets]
     indices = forward + reverse
@@ -227,7 +232,7 @@ def extract_or_load(args: argparse.Namespace, device: torch.device) -> dict[str,
         "global_sampler": "32-frame uniform",
         "action_sampler": "16-frame adaptive bidirectional exponential",
         "missing_interval_fallback": "whole tracklet",
-        "adaptive_base": "b_I=(L_I-1)^(1/7), no upper cap",
+        "adaptive_base": "H_I=floor((L_I-1)/2), b_I=(H_I+1)^(1/7)",
         "resnet_checkpoint": str(Path(args.resnet_checkpoint).resolve()),
         "extraction_seconds": time.monotonic() - started,
     }

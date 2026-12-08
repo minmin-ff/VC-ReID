@@ -14,7 +14,15 @@ from tqdm import tqdm
 
 from .common import add_parent_to_path, atomic_json_dump, load_paths, make_run_dir, set_seed
 from .feature_views import select_view
-from .interactive_sweep import apply_update, encode_text, static_anchor, timed_call
+from .interactive_sweep import (
+    answer_label,
+    apply_update,
+    encode_text,
+    questioner_context,
+    static_anchor,
+    timed_call,
+    updates_semantic_anchor,
+)
 from .retrieval_metrics import evaluate_with_details
 
 
@@ -264,7 +272,13 @@ def run_query(
             raise FileNotFoundError("A query or top-k candidate video is missing")
         generator = generate_positive_question if question_type == "P" else generate_negative_question
         question, elapsed = timed_call(
-            device, generator, qwen, processor, candidate_videos, history, device
+            device,
+            generator,
+            qwen,
+            processor,
+            candidate_videos,
+            questioner_context(history, question_type),
+            device,
         )
         timings["question_seconds"] += elapsed
         from .dialogue_questioner import generate_answer
@@ -279,7 +293,8 @@ def run_query(
         timings["semantic_seconds"] += elapsed
         if text_adapter is not None:
             qa_feature = text_adapter(qa_feature.unsqueeze(0)).squeeze(0)
-        if question_type == "P":
+        anchor_updated = updates_semantic_anchor(question_type, answer)
+        if anchor_updated:
             positive_sum = positive_sum + qa_feature
             positive = F.normalize(positive_sum, p=2, dim=0)
         top_index = indices[0]
@@ -303,6 +318,8 @@ def run_query(
                 "question_type": question_type,
                 "question": question,
                 "answer": answer,
+                "answer_label": answer_label(answer),
+                "semantic_anchor_updated": anchor_updated,
                 "top1_official_index": top_row["official_index"],
                 "simulated_user_relevance": oracle_relevance,
                 "feedback_source": "ground-truth identity label simulating an explicit user click",
